@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Turbo Kart GP</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0f172a;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px;
+      font-family: "Trebuchet MS", system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+    }
+    .game-shell {
+      position: relative;
+      width: 100%;
+      max-width: 1152px;
+      border: 5px solid #111827;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65);
+      background: #589f52;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: crosshair;
+    }
+
+    /* FRONT PAGE / MENU OVERLAY */
+    .menu-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background: rgba(15, 23, 42, 0.62);
+      backdrop-filter: blur(4px);
+      z-index: 10;
+      padding: 20px;
+      text-align: center;
+      transition: opacity 0.25s ease;
+    }
+    .menu-overlay.hidden {
+      display: none;
+    }
+    .title-badge {
+      background: linear-gradient(180deg, #facc15 0%, #f97316 100%);
+      color: #111827;
+      border: 5px solid #111827;
+      border-radius: 18px;
+      padding: 12px 34px;
+      font-size: clamp(28px, 4.5vw, 52px);
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      box-shadow: 0 8px 0 #111827;
+    }
+    .subtitle {
+      font-size: 16px;
+      font-weight: 700;
+      color: #f8fafc;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+    }
+    .mode-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .mode-btn {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 4px solid #111827;
+      border-radius: 12px;
+      padding: 10px 22px;
+      font-size: 16px;
+      font-weight: 900;
+      cursor: pointer;
+      box-shadow: 0 5px 0 #111827;
+      transition: transform 0.1s, background 0.15s;
+    }
+    .mode-btn:hover { transform: translateY(-2px); }
+    .mode-btn.active {
+      background: #38bdf8;
+      color: #0f172a;
+    }
+    .play-btn {
+      background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+      color: #052e16;
+      border: 5px solid #111827;
+      border-radius: 16px;
+      padding: 14px 54px;
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      box-shadow: 0 7px 0 #111827;
+      transition: transform 0.1s;
+    }
+    .play-btn:hover { transform: translateY(-2px) scale(1.03); }
+    .play-btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #111827; }
+
+    .mini-controls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+    .small-btn {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 2px solid #475569;
+      border-radius: 999px;
+      padding: 5px 14px;
+      font-weight: 800;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .small-btn:hover { background: #334155; }
+  </style>
+</head>
+<body>
+  <div class="game-shell">
+    <div id="menuOverlay" class="menu-overlay">
+      <div class="title-badge">Turbo Kart GP</div>
+      <div class="subtitle">Choose your difficulty and hit the track!</div>
+
+      <div class="mode-row">
+        <button class="mode-btn" data-level="easy">EASY</button>
+        <button class="mode-btn active" data-level="medium">MEDIUM</button>
+        <button class="mode-btn" data-level="hard">HARD</button>
+      </div>
+
+      <button id="playBtn" class="play-btn">PLAY</button>
+
+      <div class="mini-controls">
+        <span>WASD / Arrows: Drive</span>
+        <span>·</span>
+        <span>Space: Drift &amp; Boost</span>
+        <span>·</span>
+        <span>R: Restart</span>
+        <span>·</span>
+        <span>E: Track Editor</span>
+      </div>
+    </div>
+
+    <canvas id="game" width="1280" height="720"></canvas>
+  </div>
+
+  <div class="mini-controls">
+    <button id="menuReturnBtn" class="small-btn">Main Menu</button>
+    <button id="soundToggleBtn" class="small-btn">Sound: ON</button>
+    <span>WASD / Arrows: Drive · Space: Drift &amp; Boost · R: Restart · E: Edit Road Waypoints (Click = add, Right-click = undo)</span>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // Offscreen layer for persistent tire skid marks
+    const skidCanvas = document.createElement("canvas");
+    skidCanvas.width = W;
+    skidCanvas.height = H;
+    const skidCtx = skidCanvas.getContext("2d");
+
+    // Load exact reference image as backdrop (upload as backdrop.jpg in repo root)
+    const backdrop = new Image();
+    let backdropReady = false;
+    backdrop.onload = () => { backdropReady = true; };
+    backdrop.src = "./backdrop.jpg";
+
+    const menuOverlay = document.getElementById("menuOverlay");
+    const playBtn = document.getElementById("playBtn");
+    const menuReturnBtn = document.getElementById("menuReturnBtn");
+    const soundToggleBtn = document.getElementById("soundToggleBtn");
+
+    // --- SOUND ENGINE (Web Audio API, zero external files) ---
+    let audioCtx = null;
+    let soundEnabled = true;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function playTone(freq, duration, type = "sine", vol = 0.08, slideTo = null) {
+      if (!soundEnabled || !audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      if (slideTo !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), audioCtx.currentTime + duration);
+      }
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    const sfx = {
+      beep: (high = false) => playTone(high ? 880 : 440, high ? 0.35 : 0.16, "triangle", 0.12),
+      coin: () => {
+        playTone(980, 0.08, "sine", 0.1);
+        setTimeout(() => playTone(1320, 0.14, "sine", 0.09), 65);
+      },
+      boost: () => playTone(180, 0.28, "sawtooth", 0.07, 520),
+      bump: () => playTone(110, 0.09, "square", 0.05, 55),
+      lap: () => {
+        playTone(523, 0.12, "triangle", 0.1);
+        setTimeout(() => playTone(659, 0.12, "triangle", 0.1), 100);
+        setTimeout(() => playTone(784, 0.2, "triangle", 0.11), 200);
+      },
+      finish: () => {
+        [523, 659, 784, 1046].forEach((f, i) => {
+          setTimeout(() => playTone(f, 0.22, "triangle", 0.12), i * 110);
+        });
+      }
+    };
+
+    soundToggleBtn.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      soundToggleBtn.textContent = `Sound: ${soundEnabled ? "ON" : "OFF"}`;
+    });
+
+    // --- DIFFICULTY LEVELS ---
+    const LEVELS = {
+      easy:   { label: "EASY",   playerMax: 335, aiScale: 0.78, railRadius: 72, laps: 3 },
+      medium: { label: "MEDIUM", playerMax: 370, aiScale: 0.92, railRadius: 62, laps: 3 },
+      hard:   { label: "HARD",   playerMax: 400, aiScale: 1.03, railRadius: 54, laps: 3 }
+    };
+
+    let currentLevelKey = "medium";
+    let currentLevel = LEVELS[currentLevelKey];
+    let gameState = "menu"; // "menu" | "countdown" | "racing" | "finished"
+    let countdownTimer = 0;
+    let lastCountdownInt = 4;
+
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentLevelKey = btn.dataset.level;
+        currentLevel = LEVELS[currentLevelKey];
+        document.querySelectorAll(".mode-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+      });
+    });
+
+    playBtn.addEventListener("click", () => {
+      ensureAudio();
+      menuOverlay.classList.add("hidden");
+      resetRace(true);
+    });
+
+    menuReturnBtn.addEventListener("click", () => {
+      gameState = "menu";
+      menuOverlay.classList.remove("hidden");
+    });
+
+    const keys = {};
+    let editMode = false;
+
+    // Default waypoints matching the winding track layout
+    let waypoints = [
+      { x: 525, y: 655 },
+      { x: 830, y: 620 },
+      { x: 1060, y: 470 },
+      { x: 960, y: 365 },
+      { x: 640, y: 430 },
+      { x: 430, y: 360 },
+      { x: 495, y: 185 },
+      { x: 660, y: 95 },
+      { x: 350, y: 75 },
+      { x: 255, y: 235 },
+      { x: 355, y: 410 },
+      { x: 195, y: 515 }
+    ];
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      keys[k] = true;
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
+      if (k === "r" && gameState !== "menu") {
+        ensureAudio();
+        resetRace(true);
+      }
+      if (k === "e" && gameState !== "menu") editMode = !editMode;
+    });
+    window.addEventListener("keyup", (e) => {
+      keys[e.key.toLowerCase()] = false;
+    });
+
+    canvas.addEventListener("click", (e) => {
+      if (!editMode) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * W;
+      const y = ((e.clientY - rect.top) / rect.height) * H;
+      waypoints.push({ x: Math.round(x), y: Math.round(y) });
+    });
+
+    canvas.addEventListener("contextmenu", (e) => {
+      if (!editMode) return;
+      e.preventDefault();
+      waypoints.pop();
+    });
+
+    const particles = [];
+    let coins = [];
+    let boostPads = [];
+    let karts = [];
+    let coinCount = 0;
+    let raceStart = 0;
+    let finishedAt = null;
+    let lastBumpSound = 0;
+
+    function projectOntoTrack(px, py) {
+      let bestDistSq = Infinity;
+      let bestX = px;
+      let bestY = py;
+      let bestSeg = 0;
+
+      for (let i = 0; i < waypoints.length; i++) {
+        const a = waypoints[i];
+        const b = waypoints[(i + 1) % waypoints.length];
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const abLenSq = abx * abx + aby * aby || 1;
+        const t = Math.max(0, Math.min(1, ((px - a.x) * abx + (py - a.y) * aby) / abLenSq));
+        const cx = a.x + abx * t;
+        const cy = a.y + aby * t;
+        const dx = px - cx;
+        const dy = py - cy;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestX = cx;
+          bestY = cy;
+          bestSeg = i;
+        }
+      }
+      return { x: bestX, y: bestY, dist: Math.sqrt(bestDistSq), index: bestSeg };
+    }
+
+    function resetRace(startCountdown = false) {
+      skidCtx.clearRect(0, 0, W, H);
+      particles.length = 0;
+      coinCount = 0;
+      raceStart = performance.now();
+      finishedAt = null;
+
+      if (startCountdown) {
+        gameState = "countdown";
+        countdownTimer = 3.2;
+        lastCountdownInt = 4;
+      }
+
+      coins = waypoints
+        .filter((_, i) => i % 2 === 1)
+        .map((p) => ({ x: p.x, y: p.y, collected: false }));
+
+      boostPads = [1, 5, 9].filter((i) => i < waypoints.length).map((idx) => {
+        const p = waypoints[idx];
+        const n = waypoints[(idx + 1) % waypoints.length];
+        return { x: p.x, y: p.y, angle: Math.atan2(n.y - p.y, n.x - p.x) };
+      });
+
+      const start = waypoints[0];
+      const next = waypoints[1 % waypoints.length];
+      const baseAngle = Math.atan2(next.y - start.y, next.x - start.x);
+
+      const defs = [
+        { name: "1", isPlayer: true, color: "#ef4444", helmet: "#f8fafc", aiSpeed: 1.0, ox: 0, oy: 0 },
+        { name: "2", color: "#2563eb", helmet: "#dbeafe", aiSpeed: 1.0, ox: -34, oy: -16 },
+        { name: "3", color: "#eab308", helmet: "#fef9c3", aiSpeed: 0.94, ox: -62, oy: 16 },
+        { name: "4", color: "#22c55e", helmet: "#facc15", aiSpeed: 0.88, ox: -90, oy: -12 }
+      ];
+
+      karts = defs.map((d) => ({
+        ...d,
+        x: start.x + d.ox,
+        y: start.y + d.oy,
+        vx: 0,
+        vy: 0,
+        speed: 0,
+        angle: baseAngle,
+        steer: 0,
+        wpIndex: 0,
+        lap: 1,
+        progress: 0,
+        boostTimer: 0,
+        driftCharge: 0,
+        finished: false,
+        finishTime: null,
+        prevRearL: null,
+        prevRearR: null
+      }));
+    }
+    resetRace(false);
+
+    function addParticle(x, y, color, size = 4) {
+      particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 95,
+        vy: (Math.random() - 0.5) * 95,
+        life: 0.24 + Math.random() * 0.16,
+        maxLife: 0.4,
+        color,
+        size
+      });
+    }
+
+    function stampSkid(kart, drifting, boosting) {
+      const cos = Math.cos(kart.angle);
+      const sin = Math.sin(kart.angle);
+      const left = { x: kart.x - cos * 12 - sin * 9, y: kart.y - sin * 12 + cos * 9 };
+      const right = { x: kart.x - cos * 12 + sin * 9, y: kart.y - sin * 12 - cos * 9 };
+
+      if ((drifting || boosting) && kart.prevRearL && kart.prevRearR) {
+        skidCtx.save();
+        skidCtx.strokeStyle = boosting ? "rgba(251, 146, 60, 0.28)" : "rgba(15, 23, 42, 0.35)";
+        skidCtx.lineWidth = drifting ? 4 : 3;
+        skidCtx.lineCap = "round";
+        skidCtx.beginPath();
+        skidCtx.moveTo(kart.prevRearL.x, kart.prevRearL.y);
+        skidCtx.lineTo(left.x, left.y);
+        skidCtx.stroke();
+        skidCtx.beginPath();
+        skidCtx.moveTo(kart.prevRearR.x, kart.prevRearR.y);
+        skidCtx.lineTo(right.x, right.y);
+        skidCtx.stroke();
+        skidCtx.restore();
+      }
+      kart.prevRearL = left;
+      kart.prevRearR = right;
+    }
+
+    function keepInsideRailing(kart, proj) {
+      const maxOffset = currentLevel.railRadius;
+      if (proj.dist > maxOffset) {
+        const dx = kart.x - proj.x;
+        const dy = kart.y - proj.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = dx / len;
+        const ny = dy / len;
+
+        kart.x = proj.x + nx * maxOffset;
+        kart.y = proj.y + ny * maxOffset;
+
+        const outDot = kart.vx * nx + kart.vy * ny;
+        if (outDot > 0) {
+          kart.vx -= nx * outDot * 1.15;
+          kart.vy -= ny * outDot * 1.15;
+        }
+        kart.speed *= 0.88;
+
+        if (kart.isPlayer && performance.now() - lastBumpSound > 180) {
+          sfx.bump();
+          lastBumpSound = performance.now();
+        }
+        if (Math.random() < 0.6) {
+          addParticle(kart.x + nx * 10, kart.y + ny * 10, "#fde047", 4);
+        }
+      }
+    }
+
+    function updateKart(kart, dt) {
+      const proj = projectOntoTrack(kart.x, kart.y);
+      const prevWp = kart.wpIndex;
+
+      if (gameState === "racing" && prevWp >= waypoints.length - 2 && proj.index <= 1 && !kart.finished) {
+        if (kart.lap >= currentLevel.laps) {
+          kart.finished = true;
+          kart.finishTime = performance.now() - raceStart;
+          if (kart.isPlayer) {
+            finishedAt = kart.finishTime;
+            gameState = "finished";
+            sfx.finish();
+          }
+        } else {
+          kart.lap += 1;
+          if (kart.isPlayer) sfx.lap();
+        }
+      }
+      kart.wpIndex = proj.index;
+      kart.progress = (kart.lap - 1) + proj.index / Math.max(1, waypoints.length) + (kart.finished ? 10 : 0);
+
+      if (gameState !== "racing" || editMode) {
+        kart.speed *= Math.pow(0.08, dt);
+        return;
+      }
+
+      // Boost pads
+      for (const pad of boostPads) {
+        if (Math.hypot(kart.x - pad.x, kart.y - pad.y) < 34 && kart.boostTimer < 0.3) {
+          kart.boostTimer = 0.85;
+          if (kart.isPlayer) sfx.boost();
+        }
+      }
+
+      let throttle = 0;
+      let steerInput = 0;
+      let drifting = false;
+
+      if (kart.isPlayer && !kart.finished) {
+        throttle = (keys["w"] || keys["arrowup"] ? 1 : 0) - (keys["s"] || keys["arrowdown"] ? 0.65 : 0);
+        steerInput = (keys["d"] || keys["arrowright"] ? 1 : 0) - (keys["a"] || keys["arrowleft"] ? 1 : 0);
+        drifting = Boolean(keys[" "]);
+      } else if (!kart.isPlayer) {
+        const target = waypoints[(proj.index + 2) % waypoints.length];
+        const desired = Math.atan2(target.y - kart.y, target.x - kart.x);
+        let diff = desired - kart.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        steerInput = Math.max(-1, Math.min(1, diff * 3.1));
+        throttle = Math.abs(diff) > 1.1 ? 0.55 : 1;
+        drifting = Math.abs(diff) > 0.6 && kart.speed > 190;
+      }
+
+      if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
+
+      const baseMax = kart.isPlayer
+        ? currentLevel.playerMax
+        : currentLevel.playerMax * currentLevel.aiScale * kart.aiSpeed;
+      const maxSpd = baseMax * (kart.boostTimer > 0 ? 1.32 : 1);
+      const accel = 510;
+
+      if (!kart.finished) {
+        if (throttle !== 0) kart.speed += accel * throttle * dt;
+        else kart.speed *= Math.pow(0.24, dt);
+
+        kart.speed = Math.max(-120, Math.min(maxSpd, kart.speed));
+        const dir = kart.speed >= -5 ? 1 : -1;
+        const factor = Math.min(1, Math.abs(kart.speed) / 85);
+        kart.angle += steerInput * (drifting ? 3.55 : 2.85) * factor * dir * dt;
+        kart.steer += (steerInput * 0.42 - kart.steer) * Math.min(1, 14 * dt);
+
+        if (drifting && Math.abs(kart.speed) > 140 && steerInput !== 0) {
+          kart.driftCharge += dt;
+          if (Math.random() < 0.65) {
+            const c = kart.driftCharge > 1.2 ? "#38bdf8" : "#facc15";
+            addParticle(kart.x - Math.cos(kart.angle) * 14, kart.y - Math.sin(kart.angle) * 14, c, 4.5);
+          }
+        } else {
+          if (kart.driftCharge > 0.7) {
+            kart.boostTimer = Math.max(kart.boostTimer, kart.driftCharge > 1.2 ? 1.25 : 0.85);
+            if (kart.isPlayer) sfx.boost();
+          }
+          kart.driftCharge = 0;
+        }
+      }
+
+      const tvx = Math.cos(kart.angle) * kart.speed;
+      const tvy = Math.sin(kart.angle) * kart.speed;
+      const grip = drifting ? 3.8 : 8.8;
+      kart.vx += (tvx - kart.vx) * Math.min(1, grip * dt);
+      kart.vy += (tvy - kart.vy) * Math.min(1, grip * dt);
+
+      kart.x += kart.vx * dt;
+      kart.y += kart.vy * dt;
+
+      const updatedProj = projectOntoTrack(kart.x, kart.y);
+      keepInsideRailing(kart, updatedProj);
+
+      kart.x = Math.max(20, Math.min(W - 20, kart.x));
+      kart.y = Math.max(20, Math.min(H - 20, kart.y));
+
+      stampSkid(kart, drifting, kart.boostTimer > 0);
+
+      if (kart.boostTimer > 0 && Math.random() < 0.75) {
+        addParticle(kart.x - Math.cos(kart.angle) * 18, kart.y - Math.sin(kart.angle) * 18, "#fb923c", 6);
+      }
+
+      if (kart.isPlayer) {
+        for (const c of coins) {
+          if (!c.collected && Math.hypot(kart.x - c.x, kart.y - c.y) < 28) {
+            c.collected = true;
+            coinCount += 1;
+            sfx.coin();
+          }
+        }
+      }
+    }
+
+    function drawBackdrop() {
+      if (backdropReady) {
+        ctx.drawImage(backdrop, 0, 0, W, H);
+      } else {
+        ctx.fillStyle = "#5fa856";
+        ctx.fillRect(0, 0, W, H);
+        ctx.beginPath();
+        waypoints.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.lineWidth = currentLevel.railRadius * 2 + 24;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = "#ef4444";
+        ctx.stroke();
+        ctx.lineWidth = currentLevel.railRadius * 2 + 8;
+        ctx.strokeStyle = "#4b5563";
+        ctx.stroke();
+      }
+
+      // Draw persistent tire skid marks
+      ctx.drawImage(skidCanvas, 0, 0);
+
+      if (editMode) {
+        ctx.save();
+        ctx.beginPath();
+        waypoints.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.strokeStyle = "#22d3ee";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 8]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        waypoints.forEach((p, i) => {
+          ctx.fillStyle = i === 0 ? "#22c55e" : "#facc15";
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+    }
+
+    function drawBoostPads() {
+      for (const pad of boostPads) {
+        ctx.save();
+        ctx.translate(pad.x, pad.y);
+        ctx.rotate(pad.angle);
+        ctx.fillStyle = "rgba(250, 204, 21, 0.35)";
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-22, -16, 44, 32, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.5;
+        for (const ox of [-8, 5]) {
+          ctx.beginPath();
+          ctx.moveTo(ox - 5, -8);
+          ctx.lineTo(ox + 5, 0);
+          ctx.lineTo(ox - 5, 8);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    function drawKart(kart) {
+      ctx.save();
+      ctx.translate(kart.x, kart.y);
+      ctx.rotate(kart.angle);
+
+      if (kart.boostTimer > 0) {
+        ctx.fillStyle = "#fb923c";
+        ctx.beginPath();
+        ctx.moveTo(-18, -6);
+        ctx.lineTo(-34 - Math.random() * 8, 0);
+        ctx.lineTo(-18, 6);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.fillStyle = kart.color;
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.roundRect(-19, -11, 38, 22, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = kart.helmet;
+      ctx.beginPath();
+      ctx.arc(2, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "900 11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(kart.name, -9, 0.5);
+
+      ctx.restore();
+    }
+
+    function drawBadge(x, y, w, h, fill, text, size = 24) {
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `900 ${size}px "Trebuchet MS", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, x + w / 2, y + h / 2 + 1);
+      ctx.restore();
+    }
+
+    function drawHUD(rank) {
+      if (gameState === "menu") return;
+      const player = karts.find((k) => k.isPlayer);
+      const elapsed =
+        gameState === "countdown"
+          ? 0
+          : (finishedAt ?? (performance.now() - raceStart)) / 1000;
+      const mins = Math.floor(elapsed / 60);
+      const secs = (elapsed % 60).toFixed(2).padStart(5, "0");
+
+      drawBadge(18, 18, 174, 48, "#1d6fd6", `LAP ${Math.min(player.lap, currentLevel.laps)}/${currentLevel.laps}`, 24);
+      drawBadge(18, 74, 174, 44, "#1f2937", `${mins}:${secs}`, 21);
+      drawBadge(18, 126, 174, 38, "#0f766e", currentLevel.label, 18);
+      drawBadge(1056, 224, 206, 44, "#d97706", `COINS: ${String(coinCount).padStart(2, "0")}`, 21);
+
+      const suffix = rank === 1 ? "st" : rank === 2 ? "nd" : rank === 3 ? "rd" : "th";
+      drawBadge(18, 636, 148, 64, "#1d6fd6", `${rank}${suffix}/4`, 32);
+      drawBadge(1062, 636, 200, 64, "#1f2937", `${Math.round(Math.abs(player.speed) * 0.42)} KM/H`, 28);
+
+      if (gameState === "countdown") {
+        const label = countdownTimer > 0.35 ? String(Math.ceil(countdownTimer - 0.2)) : "GO!";
+        const bg = label === "GO!" ? "#16a34a" : "#ef4444";
+        drawBadge(W / 2 - 110, H / 2 - 64, 220, 128, bg, label, 64);
+      } else if (editMode) {
+        drawBadge(W / 2 - 190, 18, 380, 44, "#0f172a", "EDITOR ON — CLICK ROAD WAYPOINTS", 18);
+      } else if (gameState === "finished") {
+        drawBadge(W / 2 - 220, H / 2 - 58, 440, 116, "#111827", `FINISH: ${rank}${suffix} · PRESS R`, 28);
+      }
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      if (gameState === "countdown") {
+        countdownTimer -= dt;
+        const cInt = Math.ceil(countdownTimer - 0.2);
+        if (cInt !== lastCountdownInt && cInt >= 0) {
+          lastCountdownInt = cInt;
+          sfx.beep(cInt === 0);
+        }
+        if (countdownTimer <= 0) {
+          gameState = "racing";
+          raceStart = performance.now();
+        }
+      }
+
+      for (const k of karts) updateKart(k, dt);
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+
+      const sorted = [...karts].sort((a, b) => b.progress - a.progress);
+      const rank = sorted.findIndex((k) => k.isPlayer) + 1;
+
+      drawBackdrop();
+      drawBoostPads();
+
+      for (const c of coins) {
+        if (c.collected) continue;
+        ctx.save();
+        ctx.fillStyle = "#facc15";
+        ctx.strokeStyle = "#111827";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const k of karts) drawKart(k);
+      drawHUD(rank);
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
